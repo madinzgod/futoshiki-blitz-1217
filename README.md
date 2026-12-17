@@ -7,8 +7,9 @@
 A fast Futoshiki solver in pure Python: candidate bitmasks per cell,
 queue-driven propagation (singleton peer removal, inequality bounds
 carried through empty cells, hidden singles and naked pairs in every
-row and column), initial bounds from inequality chains, and MRV search
-with degree tie-breaking. Entered in make.fun's
+row and column), initial bounds from inequality chains, and
+weighted-degree MRV search with binary branching on the
+least-constraining value. Entered in make.fun's
 [Futoshiki Blitz](https://make.fun/bounty/u-bryanphan-futoshiki-blitz-fastest-inequality-grid-e089a989)
 bounty.
 

@@ -44,10 +44,12 @@ def solve_one(n, givens, ineq):
     m_cells = n * n
     lt = [[] for _ in range(m_cells)]  # cells that must be greater than i
     gt = [[] for _ in range(m_cells)]  # cells that must be smaller than i
+    deg = [0] * m_cells
     for a, b in ineq:
         lt[a].append(b)
         gt[b].append(a)
-    deg = [len(lt[i]) + len(gt[i]) for i in range(m_cells)]
+        deg[a] += 1
+        deg[b] += 1
     weight = [0] * m_cells
 
     # Initial bounds from inequality chains: longest chain ending/starting
@@ -149,13 +151,13 @@ def solve_one(n, givens, ineq):
                 cells = units_l[u]
                 once = 0
                 twice = 0
-                pair_count = {}
+                pairs = []
                 for i in cells:
                     m = masks[i]
                     twice |= once & m
                     once |= m
                     if pop[m] == 2:
-                        pair_count[m] = pair_count.get(m, 0) + 1
+                        pairs.append(m)
                 if once != full_l:
                     return False
                 hidden = once & ~twice
@@ -170,6 +172,10 @@ def solve_one(n, givens, ineq):
                                 q_append(i)
                 # naked pairs: a 2-mask held by exactly two cells of the
                 # unit removes those values from every other cell
+                pair_count = {}
+                if len(pairs) >= 2:
+                    for pm in pairs:
+                        pair_count[pm] = pair_count.get(pm, 0) + 1
                 for pm, cnt in pair_count.items():
                     if cnt != 2:
                         continue
