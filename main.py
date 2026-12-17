@@ -3,12 +3,17 @@ import sys
 
 # Futoshiki solver: candidate bitmasks per cell, queue-driven propagation
 # (singleton peer removal, inequality bounds carried through empty cells,
-# hidden singles and naked pairs per row/column), then MRV search.
+# hidden singles and naked pairs per row/column), initial bounds from
+# inequality chains, then MRV search with binary branching on the
+# least-constraining value.
+
+_CACHE = {}
 
 
-def solve_one(n, givens, ineq):
-    m_cells = n * n
-    full = (1 << n) - 1
+def _structure(n):
+    got = _CACHE.get(n)
+    if got is not None:
+        return got
     peers = []
     for r in range(n):
         for c in range(n):
@@ -20,16 +25,23 @@ def solve_one(n, givens, ineq):
         units.append(tuple(r * n + c for c in range(n)))
     for c in range(n):
         units.append(tuple(r * n + c for r in range(n)))
-    unit_of = [(i // n, n + i % n) for i in range(m_cells)]
+    full = (1 << n) - 1
+    keep_gt = [full ^ ((1 << v) - 1) for v in range(n + 1)]
+    keep_lt = [(1 << (v - 1)) - 1 if v else 0 for v in range(n + 2)]
+    got = (tuple(peers), tuple(units), full, keep_gt, keep_lt)
+    _CACHE[n] = got
+    return got
+
+
+def solve_one(n, givens, ineq):
+    peers, units, full, keep_gt, keep_lt = _structure(n)
+    m_cells = n * n
     lt = [[] for _ in range(m_cells)]  # cells that must be greater than i
     gt = [[] for _ in range(m_cells)]  # cells that must be smaller than i
     for a, b in ineq:
         lt[a].append(b)
         gt[b].append(a)
     deg = [len(lt[i]) + len(gt[i]) for i in range(m_cells)]
-    # keep values > v  /  keep values < v, indexed by v
-    keep_gt = [full ^ ((1 << v) - 1) for v in range(n + 1)]
-    keep_lt = [(1 << (v - 1)) - 1 if v else 0 for v in range(n + 2)]
 
     # Initial bounds from inequality chains: longest chain ending/starting
     # at each cell (the inequality graph of a solvable puzzle is a DAG).
@@ -40,22 +52,26 @@ def solve_one(n, givens, ineq):
     while head < len(order):
         i = order[head]
         head += 1
+        li = lo[i] + 1
         for j in lt[i]:
-            if lo[j] < lo[i] + 1:
-                lo[j] = lo[i] + 1
+            if lo[j] < li:
+                lo[j] = li
             indeg[j] -= 1
             if indeg[j] == 0:
                 order.append(j)
     hi = [n] * m_cells
     for i in reversed(order):
+        hj = hi[i] - 1
         for j in gt[i]:
-            if hi[j] > hi[i] - 1:
-                hi[j] = hi[i] - 1
+            if hi[j] > hj:
+                hi[j] = hj
     masks = [((1 << hi[i]) - 1) ^ ((1 << (lo[i] - 1)) - 1)
              for i in range(m_cells)]
+    given_cells = []
     for i, v in enumerate(givens):
         if v:
             masks[i] = 1 << (v - 1)
+            given_cells.append(i)
 
     def propagate(masks, queue, unit_queue):
         inq = bytearray(m_cells)
@@ -72,19 +88,22 @@ def solve_one(n, givens, ineq):
             if not inq[i]:
                 inq[i] = 1
                 queue.append(i)
-            u, w = unit_of[i]
-            if not uinq[u]:
-                uinq[u] = 1
-                unit_queue.append(u)
-            if not uinq[w]:
-                uinq[w] = 1
-                unit_queue.append(w)
             return True
 
         while queue or unit_queue:
             while queue:
                 i = queue.pop()
                 inq[i] = 0
+                # units of a shrunk cell are rescanned once the cell
+                # queue drains, coalescing many shrinks into one scan
+                u = i // n
+                if not uinq[u]:
+                    uinq[u] = 1
+                    unit_queue.append(u)
+                u = n + i % n
+                if not uinq[u]:
+                    uinq[u] = 1
+                    unit_queue.append(u)
                 m = masks[i]
                 if not m:
                     return False
@@ -93,15 +112,13 @@ def solve_one(n, givens, ineq):
                         pm = masks[p]
                         if pm & m and not shrink(p, pm ^ m):
                             return False
-                mn = (m & -m).bit_length()
-                mx = m.bit_length()
-                kg = keep_gt[mn]
+                kg = keep_gt[(m & -m).bit_length()]
                 for j in lt[i]:
                     jm = masks[j]
                     nm = jm & kg
                     if nm != jm and not shrink(j, nm):
                         return False
-                kl = keep_lt[mx]
+                kl = keep_lt[m.bit_length()]
                 for j in gt[i]:
                     jm = masks[j]
                     nm = jm & kl
@@ -113,14 +130,14 @@ def solve_one(n, givens, ineq):
                 cells = units[u]
                 once = 0
                 twice = 0
-                pairs = []
+                pair_count = {}
                 for i in cells:
                     m = masks[i]
                     twice |= once & m
                     once |= m
                     rest = m & (m - 1)
                     if rest and not rest & (rest - 1):
-                        pairs.append(m)
+                        pair_count[m] = pair_count.get(m, 0) + 1
                 if once != full:
                     return False
                 hidden = once & ~twice
@@ -132,11 +149,9 @@ def solve_one(n, givens, ineq):
                             return False
                 # naked pairs: a 2-mask held by exactly two cells of the
                 # unit removes those values from every other cell
-                done = []
-                for pm in pairs:
-                    if pm in done or pairs.count(pm) != 2:
+                for pm, cnt in pair_count.items():
+                    if cnt != 2:
                         continue
-                    done.append(pm)
                     for i in cells:
                         m = masks[i]
                         if m != pm and m & pm:
@@ -158,18 +173,37 @@ def solve_one(n, givens, ineq):
         if best < 0:
             return masks
         m = masks[best]
-        while m:
-            bit = m & -m
-            m ^= bit
-            child = masks[:]
-            child[best] = bit
-            if propagate(child, [best], []):
-                got = search(child)
-                if got is not None:
-                    return got
+        # least-constraining value first: the value fewest peers can take
+        peer_count = [0] * (n + 1)
+        for p in peers[best]:
+            pm = masks[p] & m
+            while pm:
+                bit = pm & -pm
+                pm ^= bit
+                peer_count[bit.bit_length()] += 1
+        bit = m & -m
+        best_score = peer_count[bit.bit_length()]
+        rest = m ^ bit
+        while rest:
+            b = rest & -rest
+            rest ^= b
+            score = peer_count[b.bit_length()]
+            if score < best_score:
+                best_score = score
+                bit = b
+        child = masks[:]
+        child[best] = bit
+        if propagate(child, [best], []):
+            got = search(child)
+            if got is not None:
+                return got
+        child = masks[:]
+        child[best] = m ^ bit
+        if propagate(child, [best], []):
+            return search(child)
         return None
 
-    if not propagate(masks, list(range(m_cells)), list(range(2 * n))):
+    if not propagate(masks, given_cells, list(range(2 * n))):
         return None
     return search(masks)
 
