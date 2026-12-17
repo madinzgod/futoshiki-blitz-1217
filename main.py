@@ -4,8 +4,9 @@ import sys
 # Futoshiki solver: candidate bitmasks per cell, queue-driven propagation
 # (singleton peer removal, inequality bounds carried through empty cells,
 # hidden singles and naked pairs per row/column), initial bounds from
-# inequality chains, then MRV search with binary branching on the
-# least-constraining value.
+# inequality chains, then weighted-degree MRV search (cells whose
+# subtrees fail gain weight and are branched on earlier) with binary
+# branching on the least-constraining value.
 
 _CACHE = {}
 
@@ -42,6 +43,7 @@ def solve_one(n, givens, ineq):
         lt[a].append(b)
         gt[b].append(a)
     deg = [len(lt[i]) + len(gt[i]) for i in range(m_cells)]
+    weight = [0] * m_cells
 
     # Initial bounds from inequality chains: longest chain ending/starting
     # at each cell (the inequality graph of a solvable puzzle is a DAG).
@@ -161,15 +163,13 @@ def solve_one(n, givens, ineq):
 
     def search(masks):
         best = -1
-        best_cnt = n + 1
-        best_deg = -1
+        best_score = 10 ** 9
         for i, m in enumerate(masks):
             if m & (m - 1):
-                cnt = m.bit_count()
-                if cnt < best_cnt or (cnt == best_cnt and deg[i] > best_deg):
+                score = m.bit_count() * 16 - deg[i] - weight[i]
+                if score < best_score:
                     best = i
-                    best_cnt = cnt
-                    best_deg = deg[i]
+                    best_score = score
         if best < 0:
             return masks
         m = masks[best]
@@ -200,7 +200,10 @@ def solve_one(n, givens, ineq):
         child = masks[:]
         child[best] = m ^ bit
         if propagate(child, [best], []):
-            return search(child)
+            got = search(child)
+            if got is not None:
+                return got
+        weight[best] += 4
         return None
 
     if not propagate(masks, given_cells, list(range(2 * n))):
