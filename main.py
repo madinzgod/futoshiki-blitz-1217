@@ -4,9 +4,10 @@ import sys
 # Futoshiki solver: candidate bitmasks per cell, queue-driven propagation
 # (singleton peer removal, inequality bounds carried through empty cells,
 # hidden singles and naked pairs per row/column), initial bounds from
-# inequality chains, then weighted-degree MRV search (cells whose
-# subtrees fail gain weight and are branched on earlier) with binary
-# branching on the least-constraining value.
+# inequality chains, then MRV search whose ties are broken by dynamic
+# degree (unsolved peers right now), static inequality degree, and a
+# failure weight (cells whose subtrees fail gain weight and are branched
+# on earlier), with binary branching on the least-constraining value.
 
 _CACHE = {}
 # tables over every 8-bit candidate mask: population count, smallest and
@@ -195,13 +196,30 @@ def solve_one(n, givens, ineq):
         best = -1
         best_score = 10 ** 9
         pop, deg_l, weight_l = _POP, deg, weight
+        # MRV first: collect every cell tied at the smallest domain,
+        # then break the tie by how constrained each candidate is in
+        # the current state (dynamic degree), not just statically.
+        cand = []
+        minpop = 99
         for i in range(m_cells):
             m = masks[i]
             if m & (m - 1):
-                score = pop[m] * 16 - deg_l[i] - weight_l[i]
-                if score < best_score:
-                    best = i
-                    best_score = score
+                p = pop[m]
+                if p < minpop:
+                    minpop = p
+                    cand = [i]
+                elif p == minpop:
+                    cand.append(i)
+        for i in cand:
+            dyn = 0
+            for p in peers[i]:
+                pm = masks[p]
+                if pm & (pm - 1):
+                    dyn += 1
+            score = -dyn - deg_l[i] - weight_l[i]
+            if score < best_score:
+                best = i
+                best_score = score
         if best < 0:
             return masks
         m = masks[best]
