@@ -35,13 +35,16 @@ def _structure(n):
     full = (1 << n) - 1
     keep_gt = [full ^ ((1 << v) - 1) for v in range(n + 1)]
     keep_lt = [(1 << (v - 1)) - 1 if v else 0 for v in range(n + 2)]
-    got = (tuple(peers), tuple(units), full, keep_gt, keep_lt)
+    # each cell's row-unit and column-unit indices, precomputed so the
+    # propagation loop never divides or mods to find them
+    cell_units = tuple((i // n, n + i % n) for i in range(n * n))
+    got = (tuple(peers), tuple(units), full, keep_gt, keep_lt, cell_units)
     _CACHE[n] = got
     return got
 
 
 def solve_one(n, givens, ineq):
-    peers, units, full, keep_gt, keep_lt = _structure(n)
+    peers, units, full, keep_gt, keep_lt, cell_units = _structure(n)
     m_cells = n * n
     lt = [[] for _ in range(m_cells)]  # cells that must be greater than i
     gt = [[] for _ in range(m_cells)]  # cells that must be smaller than i
@@ -102,14 +105,13 @@ def solve_one(n, givens, ineq):
                 inq[i] = 0
                 # units of a shrunk cell are rescanned once the cell
                 # queue drains, coalescing many shrinks into one scan
-                u = i // n_l
+                u, u2 = cell_units[i]
                 if not uinq[u]:
                     uinq[u] = 1
                     uq_append(u)
-                u = n_l + i % n_l
-                if not uinq[u]:
-                    uinq[u] = 1
-                    uq_append(u)
+                if not uinq[u2]:
+                    uinq[u2] = 1
+                    uq_append(u2)
                 m = masks[i]
                 if not m:
                     return False
